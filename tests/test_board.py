@@ -1,7 +1,7 @@
 import copy
 import pytest
 
-from src.board import Board
+from src.game.board import Board
 from tests.helpers import board_from_ascii
 
 
