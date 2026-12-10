@@ -15,7 +15,7 @@ def main():
     ai = AI(
         name="Computer",
         color="white",
-        max_depth=2
+        max_depth=4
     )
 
     # Create the game with both players
