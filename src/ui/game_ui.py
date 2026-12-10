@@ -8,6 +8,9 @@ try:  # tkinter may be missing / no display in CI; pure functions still work
 except Exception:  # pragma: no cover
     tk = None
 
+from src.game.board import Board
+from src.ai.Heuristic import Heuristic
+
 CELL_SIZE = 32
 MARGIN = 30
 STONE_RADIUS = 13
@@ -40,6 +43,13 @@ class GameUI:
         self.status_label = None
         self.status_text = ""
 
+        self.selected_size = game.board.size
+        self.selected_heuristic = 1       
+        self.use_alpha_beta = True        
+        self.stats_label = None          
+        self.size_entry = None
+        self.heur_var = None
+        self.algo_var = None
     # ---------------------------------------------------------- setup / run
     def handle_input(self):
         """Create the window and bind click, restart and close."""
@@ -48,10 +58,36 @@ class GameUI:
 
         self.root = tk.Tk()
         self.root.title("Intelligent Connect-6")
+
+        control_frame = tk.Frame(self.root, pady=5)
+        control_frame.pack(fill="x")
+
+        tk.Label(control_frame, text="Board Size (6-25):", font=("Arial", 10, "bold")).pack(side="left", padx=(8, 2))
+        self.size_entry = tk.Entry(control_frame, width=4, font=("Arial", 10), justify="center")
+        self.size_entry.insert(0, str(self.selected_size))  
+        self.size_entry.pack(side="left", padx=2)
+
+        tk.Label(control_frame, text="Heuristic:", font=("Arial", 10, "bold")).pack(side="left", padx=(10, 2))
+        self.heur_var = tk.IntVar(value=self.selected_heuristic)
+        tk.OptionMenu(control_frame, self.heur_var, 1, 2).pack(side="left", padx=2)
+
+        tk.Label(control_frame, text="Algorithm:", font=("Arial", 10, "bold")).pack(side="left", padx=(10, 2))
+        self.algo_var = tk.StringVar(value="Alpha-Beta")
+        tk.OptionMenu(control_frame, self.algo_var, "Alpha-Beta", "Minimax").pack(side="left", padx=2)
+
+        tk.Button(
+            control_frame, text="Apply & New Game", bg="#2563eb", fg="white",
+            font=("Arial", 9, "bold"), command=self.on_apply_settings
+        ).pack(side="left", padx=10)
+
         self.canvas = tk.Canvas(self.root, width=span, height=span, bg=BOARD_COLOR)
         self.canvas.pack()
         self.status_label = tk.Label(self.root, text="", font=("Arial", 12))
         self.status_label.pack(fill="x")
+
+        self.stats_label = tk.Label(self.root, text="AI Stats: waiting for AI move...", font=("Arial", 10), fg="#475569")
+        self.stats_label.pack(fill="x")
+
         tk.Button(self.root, text="Restart", command=self.on_restart).pack()
 
         self.canvas.bind("<Button-1>", lambda e: self.on_click(e.x, e.y))
@@ -104,6 +140,19 @@ class GameUI:
         self.status_text = text
         if self.status_label is not None:
             self.status_label.config(text=text)
+
+    def _update_ai_stats(self):
+        if self.stats_label is None:
+            return
+        for p in self.game.players:
+            if hasattr(p, "search_engine"):
+                se = p.search_engine
+                h_type = getattr(se.heuristic, "heuristic_type", 1)
+                algo = "Alpha-Beta" if getattr(se, "use_alpha_beta", True) else "Minimax"
+                self.stats_label.config(
+                    text=f"AI [{algo} | H{h_type}] -> Visited: {se.nodes_visited:,} nodes | Time: {se.last_search_time:.3f}s"
+                )
+                break
 
     def show_input(self, message=None):
         if message is not None:
@@ -167,6 +216,9 @@ class GameUI:
         if not self.game.play_move():  # no-arg call: Game asks the AI
             self.show_input("AI could not move")
             return
+        
+        self._update_ai_stats()
+        
         self.draw_board()
         if self.game.game_status != "playing":
             self.show_result()
@@ -174,9 +226,47 @@ class GameUI:
             self.show_input()
             self.schedule_ai_turn()
 
+    def on_apply_settings(self):
+        raw_val = self.size_entry.get().strip()
+        if not raw_val.isdigit():
+            self.show_input("Invalid size! Enter an integer (6 - 25).")
+            return
+
+        new_size = int(raw_val)
+        if not (6 <= new_size <= 25):
+            self.show_input("Board size must be between 6 and 25!")
+            return
+
+        new_heur = self.heur_var.get()
+        new_ab = (self.algo_var.get() == "Alpha-Beta")
+
+        self.selected_size = new_size
+        self.selected_heuristic = new_heur
+        self.use_alpha_beta = new_ab
+
+        for p in self.game.players:
+            if hasattr(p, "search_engine"):
+                p.search_engine.heuristic = Heuristic(heuristic_type=new_heur)
+                p.search_engine.use_alpha_beta = new_ab
+
+        if hasattr(self.game, "board_size"):
+            self.game.board_size = new_size
+
+        self.on_restart()
+
+        if self.game.board.size != new_size:
+            self.game.board = Board(size=new_size)
+
+        span = MARGIN * 2 + CELL_SIZE * (new_size - 1)
+        if self.canvas is not None:
+            self.canvas.config(width=span, height=span)
+            self.draw_board()
+
     # ---------------------------------------------------- restart / close
     def on_restart(self):
         self.game.restart_game()
+        if self.stats_label is not None:
+            self.stats_label.config(text="AI Stats: waiting for AI move...")
         self.draw_board()
         self.show_input()
         self.schedule_ai_turn()
